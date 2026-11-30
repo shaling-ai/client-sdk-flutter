@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Modified by Shaling AI in 2026: handling of out-of-date ParticipantInfo
+// Modified by Shaling AI in 2026: handling of out-of-date ParticipantInfo, refresh paused publisher layers.
 // (see SHALING_PATCHES.md). Not part of upstream livekit/client-sdk-flutter.
 
 import 'dart:async';
@@ -72,6 +72,9 @@ import 'pending_track_queue.dart';
 /// * active speakers are different
 /// {@category Room}
 class Room extends DisposableChangeNotifier with EventsEmittable<RoomEvent> {
+  // Shaling AI fork patch: opt in to the upstream publisher-answer layer refresh.
+  static bool refreshVideoLayersAfterPublisherAnswer = false;
+
   // expose engine's params
   /// connection state of the room
   ConnectionState get connectionState => engine.connectionState;
@@ -610,6 +613,15 @@ class Room extends DisposableChangeNotifier with EventsEmittable<RoomEvent> {
         ),
       ),
     )
+    ..on<EngineSubscribedCodecRefreshRequestedEvent>((event) async {
+      if (!refreshVideoLayersAfterPublisherAnswer || !roomOptions.dynacast || _serverVersion == '0.15.1') {
+        return;
+      }
+      final publications = localParticipant?.videoTrackPublications.toList() ?? [];
+      for (final publication in publications) {
+        await publication.track?.refreshSubscribedCodecs();
+      }
+    })
     ..on<EngineActiveSpeakersUpdateEvent>((event) => _onEngineActiveSpeakersUpdateEvent(event.speakers))
     ..on<EngineDataPacketReceivedEvent>(_onDataMessageEvent)
     ..on<EngineTranscriptionReceivedEvent>(_onTranscriptionEvent)

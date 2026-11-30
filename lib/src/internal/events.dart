@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Modified by Shaling AI in 2026: abort explicitly rejected resume attempts.
+// Modified by Shaling AI in 2026: abort explicitly rejected resume attempts, publisher layer refresh event.
 // (see SHALING_PATCHES.md). Not part of upstream livekit/client-sdk-flutter.
 
 import 'package:connectivity_plus/connectivity_plus.dart';
@@ -231,6 +231,18 @@ class EngineLocalTrackSubscribedEvent with InternalEvent, EngineEvent {
 
   @override
   String toString() => '${runtimeType}(trackSid: ${trackSid})';
+}
+
+/// Emitted after a publisher answer is applied. The answer re-enables every
+/// simulcast layer, so the last subscribed codecs have to be re-applied or the
+/// layers dynacast paused stay up until the subscribed quality changes again.
+@internal
+// Shaling AI fork patch: notification for the backport of upstream #1238.
+class EngineSubscribedCodecRefreshRequestedEvent with InternalEvent, EngineEvent {
+  const EngineSubscribedCodecRefreshRequestedEvent();
+
+  @override
+  String toString() => '${runtimeType}()';
 }
 
 @internal

@@ -80,6 +80,32 @@ Apps pin only commits listed here. The tip of a line may be ahead of its last ta
 
 ## Patches
 
+### Publisher negotiation and simulcast
+
+- [Upstream #1238](https://github.com/livekit/client-sdk-flutter/pull/1238) re-applies the last
+  subscribed video layers after a publisher answer. Enable with
+  `Room.refreshVideoLayersAfterPublisherAnswer = true` when using dynacast. The switch defaults
+  to false. The test in `test/track/subscribed_codec_refresh_test.dart` exercises a signaled
+  answer, a cached sender and the stock behavior.
+- [Upstream #1284](https://github.com/livekit/client-sdk-flutter/pull/1284) records a deferred
+  publish before an asynchronous description read can race the answer. No switch is needed:
+  the formerly lost offer is sent and successful offer sequences are unchanged. Covered by
+  `test/core/deferred_publisher_offer_test.dart`. Remove both backports when upgrading to
+  an upstream base that includes them.
+
+### Audio RED publication signaling
+
+The 2.9 publisher passed the positive `AudioPublishOptions.red` preference straight to
+`AddTrackRequest.disableRed`. Set `LocalParticipant.useCorrectAudioRedSignaling = true`
+before publishing to use the upstream 2.14 behavior. Omitted, null and true allow RED.
+False disables it. End-to-end encryption always disables RED. Consumers with the switch
+off keep their 2.9 signaling. This only controls publication signaling.
+
+`lib/src/participant/local.dart` implements the mapping. The tests in
+`test/publication/audio_red_test.dart` intercept the actual publish request in both modes.
+Restoring the original assignment fails the non-encrypted opt-in tests.
+Drop the switch and backport when adopting [upstream 2.14](https://github.com/livekit/client-sdk-flutter/releases/tag/v2.14.0).
+
 ### P3: WebRTC-SDK 144.7559.10 on iOS and macOS (review candidate)
 
 | | |

@@ -12,6 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified by Shaling AI in 2026: backport audio RED publication signaling
+// (see SHALING_PATCHES.md). Not part of upstream livekit/client-sdk-flutter.
+
 // ignore_for_file: deprecated_member_use_from_same_package
 
 import 'dart:async';
@@ -61,6 +64,11 @@ import 'participant.dart';
 /// Represents the current participant in the room. Instance of [LocalParticipant] is automatically
 /// created after successfully connecting to a [Room] and will be accessible from [Room.localParticipant].
 class LocalParticipant extends Participant<LocalTrackPublication> {
+  /// Opt in to the corrected 2.14 audio RED signaling on the 2.9 maintenance line.
+  /// Set this before publishing audio. E2EE always disables RED.
+  // Shaling AI fork patch: keep the 2.9 behavior for consumers that have not migrated.
+  static bool useCorrectAudioRedSignaling = false;
+
   // Pending signal request responses (keyed by requestId)
   final Map<int, Completer<void>> _pendingSignalRequests = {};
 
@@ -169,6 +177,7 @@ class LocalParticipant extends Participant<LocalTrackPublication> {
     // Use defaultPublishOptions if options is null
     publishOptions ??= track.lastPublishOptions ?? room.roomOptions.defaultAudioPublishOptions;
 
+    final red = publishOptions.red ?? true;
     final audioEncoding = publishOptions.encoding ?? AudioEncoding.presetMusic;
     final List<rtc.RTCRtpEncoding> encodings = [audioEncoding.toRTCRtpEncoding()];
 
@@ -186,7 +195,8 @@ class LocalParticipant extends Participant<LocalTrackPublication> {
         muted: track.muted,
         stream: buildStreamId(publishOptions, track.source),
         disableDtx: !publishOptions.dtx,
-        disableRed: room.e2eeManager != null ? true : publishOptions.red ?? true,
+        // Shaling AI fork patch: RED is a positive option; the wire field is negative.
+        disableRed: room.e2eeManager != null || (useCorrectAudioRedSignaling ? !red : red),
         encryption: room.roomOptions.lkEncryptionType,
       );
 
