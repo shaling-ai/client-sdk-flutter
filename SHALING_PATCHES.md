@@ -80,6 +80,19 @@ Apps pin only commits listed here. The tip of a line may be ahead of its last ta
 
 ## Patches
 
+### Publisher negotiation and simulcast
+
+- [Upstream #1238](https://github.com/livekit/client-sdk-flutter/pull/1238) re-applies the last
+  subscribed video layers after a publisher answer. Enable with
+  `Room.refreshVideoLayersAfterPublisherAnswer = true` when using dynacast. The switch defaults
+  to false. The test in `test/track/subscribed_codec_refresh_test.dart` exercises a signaled
+  answer, a cached sender and the stock behavior.
+- [Upstream #1284](https://github.com/livekit/client-sdk-flutter/pull/1284) records a deferred
+  publish before an asynchronous description read can race the answer. No switch is needed:
+  the formerly lost offer is sent and successful offer sequences are unchanged. Covered by
+  `test/core/deferred_publisher_offer_test.dart`. Remove both backports when upgrading to
+  an upstream base that includes them.
+
 ### Audio RED publication signaling
 
 The 2.9 publisher passed the positive `AudioPublishOptions.red` preference straight to

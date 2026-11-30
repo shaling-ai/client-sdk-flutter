@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Modified by Shaling AI in 2026: abort explicitly rejected resume attempts.
+// Modified by Shaling AI in 2026: abort explicitly rejected resume attempts, signal publisher layer refresh.
 // (see SHALING_PATCHES.md). Not part of upstream livekit/client-sdk-flutter.
 
 // ignore_for_file: deprecated_member_use_from_same_package
@@ -1508,6 +1508,8 @@ class Engine extends Disposable with EventsEmittable<EngineEvent> {
       logger.fine('received answer (type: ${event.sd.type})');
       logger.finer('sdp: ${event.sd.sdp}');
       await publisher!.setRemoteDescription(event.sd);
+      // Shaling AI fork patch: reapply a paused encoding after the publisher answer.
+      events.emit(const EngineSubscribedCodecRefreshRequestedEvent());
     })
     ..on<SignalTrickleEvent>((event) async {
       if (publisher == null || subscriber == null) {
