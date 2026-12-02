@@ -93,6 +93,18 @@ public class LiveKitPlugin: NSObject, FlutterPlugin {
         try withRecordingRecoveryPolicy(externalOwner: true, operation)
     }
 
+    /// The caller has proved the audio device has no owner. During cleanup
+    /// suppress the observer's AVAudioSession writes, including deactivation.
+    public static func withIdleAudioEngineCleanup<Result>(
+        _ operation: () throws -> Result
+    ) throws -> Result {
+        recordingRecoveryObserverLock.lock()
+        let observer = recordingRecoveryObserver
+        recordingRecoveryObserverLock.unlock()
+        guard let observer else { throw RecordingRecoveryPolicyError.observerUnavailable }
+        return try observer.withIdleAudioEngineCleanup(operation)
+    }
+
     private static func withRecordingRecoveryPolicy<Result>(
         externalOwner: Bool, _ operation: () throws -> Result
     ) throws -> Result {
@@ -945,6 +957,7 @@ class LKAudioEngineObserver: NSObject, RTCAudioDeviceModuleDelegate {
     // playout stays enabled. Keep the current recording policy for that narrow
     // transaction instead of switching to the ordinary playout-only preset.
     private var isRecordingRecoveryPolicyRetained = false
+    private var isIdleAudioEngineCleanupInProgress = false
     #endif
 
     init(channel: FlutterMethodChannel) {
@@ -962,7 +975,7 @@ class LKAudioEngineObserver: NSObject, RTCAudioDeviceModuleDelegate {
         externalOwner: Bool, _ operation: () throws -> Result
     ) throws -> Result {
         lock.lock()
-        guard !isRecordingRecoveryPolicyRetained else {
+        guard !isRecordingRecoveryPolicyRetained, !isIdleAudioEngineCleanupInProgress else {
             lock.unlock()
             throw LiveKitPlugin.RecordingRecoveryPolicyError.recoveryInProgress
         }
@@ -983,6 +996,22 @@ class LKAudioEngineObserver: NSObject, RTCAudioDeviceModuleDelegate {
         // ADM calls synchronously re-enter this observer on WebRTC's worker.
         // Never hold the lock across them or restore a captured policy on exit:
         // route/policy updates made during recovery must remain authoritative.
+        return try operation()
+    }
+
+    func withIdleAudioEngineCleanup<Result>(_ operation: () throws -> Result) throws -> Result {
+        lock.lock()
+        guard !isRecordingRecoveryPolicyRetained, !isIdleAudioEngineCleanupInProgress else {
+            lock.unlock()
+            throw LiveKitPlugin.RecordingRecoveryPolicyError.recoveryInProgress
+        }
+        isIdleAudioEngineCleanupInProgress = true
+        lock.unlock()
+        defer {
+            lock.lock()
+            isIdleAudioEngineCleanupInProgress = false
+            lock.unlock()
+        }
         return try operation()
     }
 
@@ -1025,7 +1054,7 @@ class LKAudioEngineObserver: NSObject, RTCAudioDeviceModuleDelegate {
 
     private func applyManagedConfiguration(isRecordingEnabled: Bool) -> Error? {
         lock.lock()
-        let shouldManageSession = isAutomaticManagementEnabled
+        let shouldManageSession = isAutomaticManagementEnabled && !isIdleAudioEngineCleanupInProgress
         let configuration = effectiveConfigurationLocked(isRecordingEnabled: isRecordingEnabled)
         let forceSpeakerOutput = self.forceSpeakerOutput
         let isActive = isSessionActivationEnabled
@@ -1119,7 +1148,7 @@ class LKAudioEngineObserver: NSObject, RTCAudioDeviceModuleDelegate {
             }
         } else {
             lock.lock()
-            let shouldManageSession = isAutomaticManagementEnabled && isSessionActivationEnabled
+            let shouldManageSession = isAutomaticManagementEnabled && isSessionActivationEnabled && !isIdleAudioEngineCleanupInProgress
             lock.unlock()
 
             if shouldManageSession, let error = LiveKitPlugin.deactivateAudioSession() {
