@@ -82,11 +82,25 @@ public class LiveKitPlugin: NSObject, FlutterPlugin {
     /// The operation runs on the calling thread, with no observer lock held.
     /// Ordinary recording-disable transitions outside this scope are unchanged.
     public static func withRecordingRecoveryPolicy<Result>(_ operation: () throws -> Result) throws -> Result {
+        try withRecordingRecoveryPolicy(externalOwner: false, operation)
+    }
+
+    /// The caller already owns and has activated AVAudioSession. Accept the
+    /// manually managed mode while retaining the same serialization.
+    public static func withExternallyManagedRecordingRecoveryPolicy<Result>(
+        _ operation: () throws -> Result
+    ) throws -> Result {
+        try withRecordingRecoveryPolicy(externalOwner: true, operation)
+    }
+
+    private static func withRecordingRecoveryPolicy<Result>(
+        externalOwner: Bool, _ operation: () throws -> Result
+    ) throws -> Result {
         recordingRecoveryObserverLock.lock()
         let observer = recordingRecoveryObserver
         recordingRecoveryObserverLock.unlock()
         guard let observer else { throw RecordingRecoveryPolicyError.observerUnavailable }
-        return try observer.withRecordingRecoveryPolicy(operation)
+        return try observer.withRecordingRecoveryPolicy(externalOwner: externalOwner, operation)
     }
     #endif
     // END RecordingRecoveryPolicyBridge
@@ -944,14 +958,18 @@ class LKAudioEngineObserver: NSObject, RTCAudioDeviceModuleDelegate {
         return sessionActive
     }
 
-    func withRecordingRecoveryPolicy<Result>(_ operation: () throws -> Result) throws -> Result {
+    func withRecordingRecoveryPolicy<Result>(
+        externalOwner: Bool, _ operation: () throws -> Result
+    ) throws -> Result {
         lock.lock()
         guard !isRecordingRecoveryPolicyRetained else {
             lock.unlock()
             throw LiveKitPlugin.RecordingRecoveryPolicyError.recoveryInProgress
         }
-        guard isAutomaticManagementEnabled, sessionActive, lastIsRecordingEnabled,
-              cachedConfiguration?.category == AVAudioSession.Category.playAndRecord.rawValue else {
+        let externallyManaged = externalOwner && !isAutomaticManagementEnabled
+        let liveKitManaged = !externalOwner && isAutomaticManagementEnabled &&
+            cachedConfiguration?.category == AVAudioSession.Category.playAndRecord.rawValue
+        guard sessionActive, lastIsRecordingEnabled, externallyManaged || liveKitManaged else {
             lock.unlock()
             throw LiveKitPlugin.RecordingRecoveryPolicyError.recordingPolicyUnavailable
         }
