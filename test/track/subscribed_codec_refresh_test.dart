@@ -155,8 +155,9 @@ void main() {
   });
 
   group('publisher answer', () {
-    Future<_FakeSender> publishedTrackAfterAnswer({bool dynacast = true}) async {
-      final container = E2EContainer(roomOptions: RoomOptions(dynacast: dynacast));
+    Future<_FakeSender> publishedTrackAfterAnswer({bool dynacast = true, bool perRoom = false}) async {
+      final container =
+          E2EContainer(roomOptions: RoomOptions(dynacast: dynacast, refreshVideoLayersAfterPublisherAnswer: perRoom));
       addTearDown(container.dispose);
       await container.connectRoom();
 
@@ -186,6 +187,12 @@ void main() {
 
     test('keeps the stock behavior when the fork switch is off', () async {
       Room.refreshVideoLayersAfterPublisherAnswer = false;
+      expect((await publishedTrackAfterAnswer()).setParametersCalls, 0);
+    });
+
+    test('per-room opt-in leaves another room in the same process alone', () async {
+      Room.refreshVideoLayersAfterPublisherAnswer = false;
+      expect((await publishedTrackAfterAnswer(perRoom: true)).setParametersCalls, 1);
       expect((await publishedTrackAfterAnswer()).setParametersCalls, 0);
     });
 
