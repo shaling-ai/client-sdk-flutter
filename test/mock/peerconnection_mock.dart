@@ -12,6 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified by Shaling AI in 2026: addTransceiver returns a mock transceiver, or fails for a released track
+// (see SHALING_PATCHES.md). Not part of upstream livekit/client-sdk-flutter.
+
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import 'datachannel_mock.dart';
@@ -44,6 +47,15 @@ void resetMockDataChannels() {
 }
 
 class MockPeerConnection extends RTCPeerConnection {
+  // Shaling AI fork patch: state for the full-reconnect republish tests.
+  /// Ids of local tracks whose native track was released, as a stopped track's is.
+  /// [addTransceiver] fails for them the way the native plugins do.
+  static final Set<String> releasedTrackIds = {};
+
+  /// The sender calls every connection received, in order: `addTransceiver:<track id>`
+  /// and `removeTrack:<track id>`.
+  static final List<String> senderCalls = [];
+
   static const _offerType = 'offer';
   static const _answerType = 'answer';
 
@@ -168,9 +180,14 @@ class MockPeerConnection extends RTCPeerConnection {
 
   @override
   Future<RTCRtpTransceiver> addTransceiver(
-      {MediaStreamTrack? track, RTCRtpMediaType? kind, RTCRtpTransceiverInit? init}) {
-    // TODO: implement addTransceiver
-    throw UnimplementedError();
+      {MediaStreamTrack? track, RTCRtpMediaType? kind, RTCRtpTransceiverInit? init}) async {
+    // Shaling AI fork patch: the native plugins reject a track they no longer hold.
+    if (releasedTrackIds.contains(track?.id)) {
+      throw Exception('Unable to RTCPeerConnection::addTransceiver: addTransceiver(): track is null');
+    }
+    senderCalls.add('addTransceiver:${track?.id}');
+    // Shaling AI fork patch: upstream's mock returns a transceiver, so a publish can finish.
+    return MockRtpTransceiver(MockRtpSender(track));
   }
 
   @override
@@ -280,7 +297,11 @@ a=rtpmap:32 MPV/90000
   Future<void> removeStream(MediaStream stream) async {}
 
   @override
-  Future<bool> removeTrack(RTCRtpSender sender) async => true;
+  Future<bool> removeTrack(RTCRtpSender sender) async {
+    // Shaling AI fork patch: record the call for the republish tests.
+    senderCalls.add('removeTrack:${sender.track?.id}');
+    return true;
+  }
 
   @override
   Future<void> setConfiguration(Map<String, dynamic> configuration) {
@@ -295,4 +316,28 @@ a=rtpmap:32 MPV/90000
   @override
   // TODO: implement restartIce
   Future<void> restartIce() => throw UnimplementedError();
+}
+
+// Shaling AI fork patch: upstream's mock sender and transceiver.
+class MockRtpSender implements RTCRtpSender {
+  MockRtpSender(this.track);
+
+  @override
+  MediaStreamTrack? track;
+
+  @override
+  Future<void> replaceTrack(MediaStreamTrack? track) async => this.track = track;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class MockRtpTransceiver implements RTCRtpTransceiver {
+  MockRtpTransceiver(this.sender);
+
+  @override
+  final RTCRtpSender sender;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

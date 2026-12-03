@@ -12,7 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Modified by Shaling AI in 2026: handling of out-of-date ParticipantInfo, refresh paused publisher layers.
+// Modified by Shaling AI in 2026: handling of out-of-date ParticipantInfo, refresh paused publisher layers,
+// finish a full reconnect after a track fails to republish
 // (see SHALING_PATCHES.md). Not part of upstream livekit/client-sdk-flutter.
 
 import 'dart:async';
@@ -573,6 +574,9 @@ class Room extends DisposableChangeNotifier with EventsEmittable<RoomEvent> {
     ..on<EngineRestartedEvent>((event) async {
       // re-publish all tracks
       await localParticipant?.rePublishAllTracks();
+      // Shaling AI fork patch: upstream #1302. The room may have closed or
+      // started another reconnect while the tracks were republished.
+      if (engine.isClosed || connectionState != ConnectionState.connected) return;
 
       for (var participant in _remoteParticipants.toList()) {
         for (var pub in participant.trackPublications.values.toList()) {

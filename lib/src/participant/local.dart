@@ -12,7 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Modified by Shaling AI in 2026: backport audio RED publication signaling
+// Modified by Shaling AI in 2026: backport audio RED publication signaling,
+// republish the remaining tracks after one fails
 // (see SHALING_PATCHES.md). Not part of upstream livekit/client-sdk-flutter.
 
 // ignore_for_file: deprecated_member_use_from_same_package
@@ -614,10 +615,42 @@ class LocalParticipant extends Participant<LocalTrackPublication> {
     final tracks = trackPublications.values.toList();
     trackPublications.clear();
     for (LocalTrackPublication track in tracks) {
-      if (track.track is LocalAudioTrack) {
-        await publishAudioTrack(track.track as LocalAudioTrack);
-      } else if (track.track is LocalVideoTrack) {
-        await publishVideoTrack(track.track as LocalVideoTrack);
+      // Shaling AI fork patch: not in upstream #1302. The transceiver the track
+      // still holds from the peer connection the full reconnect replaced.
+      final transceiverBefore = track.track?.transceiver;
+      // Shaling AI fork patch: upstream #1302. One track failing to republish
+      // must not leave the others unpublished.
+      try {
+        if (track.track is LocalAudioTrack) {
+          await publishAudioTrack(track.track as LocalAudioTrack);
+        } else if (track.track is LocalVideoTrack) {
+          await publishVideoTrack(track.track as LocalVideoTrack);
+        }
+      } catch (error, stackTrace) {
+        logger.warning('Failed to re-publish ${track.source} track ${track.sid}: $error', error, stackTrace);
+        // The room closed while the track was republished: the disconnect ends the session, so neither this track
+        // nor the ones after it are reported or republished. Only a closed engine means that: the connection state
+        // also reads disconnected while a dropped signal socket reconnects, and the remaining tracks must still be
+        // republished then.
+        if (room.engine.isClosed) return;
+        // The publish failed after registering the replacement (a processor's onPublish threw, for example), so the
+        // track is still published.
+        if (trackPublications.values.any((pub) => pub.track == track.track)) continue;
+        // Shaling AI fork patch: not in upstream #1302. A publish that failed after it added the track's sender
+        // leaves that sender on the new peer connection. The next track's republish negotiates the whole
+        // connection and would send this track, although it is reported as unpublished below and has no
+        // publication to mute.
+        // The transceivers are compared, not their senders: on web each read of `sender` is a new wrapper.
+        final transceiver = track.track?.transceiver;
+        if (transceiver != null && !identical(transceiver, transceiverBefore)) {
+          try {
+            await room.engine.publisher?.pc.removeTrack(transceiver.sender);
+          } catch (removeError) {
+            logger.warning('[$objectId] rtc.removeTrack() after a failed republish did throw $removeError');
+          }
+        }
+        // the publication is gone, so tell apps that track their tracks through events
+        [events, room.events].emit(LocalTrackUnpublishedEvent(participant: this, publication: track));
       }
     }
   }
