@@ -137,6 +137,32 @@ Apps pin only commits listed here. The tip of a line may be ahead of its last ta
 - Drop when upgrading to an upstream release that includes #1302. Keep the sender removal unless upstream has an
   equivalent by then.
 
+### Resend and reset of a remote track's settings
+
+- Problem: an app that pauses a remote video itself (`disable()`) and later hands the decision back has no public
+  way to do two things. `enable()` and `disable()` return early when the preference is already set, so an
+  `UpdateTrackSettings` that the signal connection dropped is never repeated. And the only way out of an explicit
+  disable is an explicit enable, which keeps overriding adaptive-stream visibility afterwards.
+  `sendUpdateTrackSettings()` exists but is `@internal`.
+- Change: two public methods on `RemoteTrackPublication`. `resendTrackSettings()` sends the current settings again
+  when the publication is subscribed. `resetEnabledPreference()` sets the explicit request back to unset and sends
+  the resulting settings. When the publication is not subscribed at that moment, the settings are sent once it is
+  subscribed again (track attached and subscription allowed): the server keeps the last settings it received
+  across a resubscription, so a reset that was never sent would leave it disabled there. A later `enable()` or
+  `disable()` replaces an unsent reset.
+- Files: `lib/src/publication/remote.dart`.
+- Switch: none. Nothing in the SDK calls the two methods, and the added lines in `enable()`, `disable()`,
+  `updateTrack()` and `updateSubscriptionAllowed()` act only after `resetEnabledPreference()` was called.
+- Tests: the `resend and reset` group in `test/publication/remote_track_publication_test.dart` (nine tests).
+  Not covered: a mounted renderer with a pending visibility debounce; an app that uses the methods checks that
+  on devices.
+- Validation: 13 tests in the file passed (4 before); full suite 464 passed / 1 skipped
+  (455 / 1 before). Mutation check, eleven mutations, each failed at least one test: the resend returning early
+  or ignoring the subscription; the reset keeping the preference, setting it to enabled, not sending, or never
+  marking itself unsent; the flush missing on resubscription or on a returned permission, repeating, or ignoring
+  the subscription; `disable()` keeping an unsent reset.
+- Drop when an upstream release offers both, or when no app uses them.
+
 ### Audio RED publication signaling
 
 The 2.9 publisher passed the positive `AudioPublishOptions.red` preference straight to
