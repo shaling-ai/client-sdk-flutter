@@ -93,6 +93,50 @@ Apps pin only commits listed here. The tip of a line may be ahead of its last ta
   `test/core/deferred_publisher_offer_test.dart`. Remove both backports when upgrading to
   an upstream base that includes them.
 
+### Republish after a track fails on full reconnect
+
+- Problem: after a full reconnect, `LocalParticipant.rePublishAllTracks()` republished the local tracks one after
+  another with no error handling. When one publish threw, the tracks after it were never republished and the room
+  never emitted `RoomReconnectedEvent`, so the app saw a reconnect that never finished. One way to get there: a
+  muted camera or microphone that stopped its capture (`stopCameraCaptureOnMute` and `stopAudioCaptureOnMute`
+  default to true) has no native track left, and the native plugins reject it in `addTransceiver` ("track is
+  null" on Android, "can't addTransceiver" on iOS).
+- Change: a backport of [upstream #1302](https://github.com/livekit/client-sdk-flutter/pull/1302). Each republish
+  is caught and logged, and the remaining tracks are republished. A track whose publication is gone is reported
+  with `LocalTrackUnpublishedEvent`; a later `setCameraEnabled(true)` or `setMicrophoneEnabled(true)` publishes a
+  new track. A closed engine ends the loop without events. The room emits `RoomReconnectedEvent` only if it is
+  still connected after the republish.
+- One addition that upstream #1302 does not have: when the failed publish had already added a transceiver for
+  the track to the new peer connection, its sender is removed from that connection before the next track is
+  republished (best effort: a removal that throws is logged and the loop goes on). Without this the next
+  republish negotiates the whole connection and sends a track that has just been reported as unpublished and has
+  no publication to mute. A transceiver the track still holds from the replaced peer connection is left alone.
+- Not backported: upstream's `clearSimulcastState()` call, which belongs to upstream #1159. This line has the
+  state it clears (`LocalVideoTrack.simulcastCodecs`) but not the method, so a known defect stays: after a full
+  reconnect a backup-codec sender still belongs to the replaced peer connection, and later codec subscription
+  updates address it. It existed before this change and is not made worse by it; backport #1159 separately.
+- Files: `lib/src/participant/local.dart`, `lib/src/core/room.dart`.
+- Switch: none. A republish in which every publish succeeds and the room stays connected is unchanged. Two
+  sequences behave differently, and neither completed correctly before: a publish that throws (the reconnect
+  never finished), and a room that closed or lost its signal connection during the republish (it was reported as
+  reconnected while disconnected).
+- Tests: the `full reconnect` group in `test/core/room_e2e_test.dart`. Upstream's five tests, and five of the
+  fork's: a track whose native track was released fails in `addTransceiver` and the next track ends up published;
+  a camera that fails after its sender exists has that sender removed before the microphone is republished; no
+  `RoomReconnectedEvent` when the signal drops during the republish; a control in which nothing fails; and a
+  muted microphone that kept its capture is republished as muted, without a capture stop or restart.
+  `test/mock/websocket_mock.dart` records sent messages and `test/mock/peerconnection_mock.dart` returns a mock
+  transceiver and records sender calls.
+- Validation: 20 tests in the file passed (10 before); full suite 455 passed / 1 skipped, against 445 passed /
+  1 skipped on the line before the change. Mutation check, ten mutations, each failed at least one test: the
+  stock loop restored; the closed-engine return, the still-published check, the event, the sender removal, the
+  video branch and the room's guard each removed; the room's guard reduced to the engine check; the sender
+  removal applied to a sender from the replaced connection; senders compared instead of transceivers.
+- Changeset files in `.changes/` keep upstream's one-line format without a license header: the release script
+  parses them.
+- Drop when upgrading to an upstream release that includes #1302. Keep the sender removal unless upstream has an
+  equivalent by then.
+
 ### Audio RED publication signaling
 
 The 2.9 publisher passed the positive `AudioPublishOptions.red` preference straight to
