@@ -12,6 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified by Shaling AI in 2026: public resend and reset of the track settings
+// (see SHALING_PATCHES.md). Not part of upstream livekit/client-sdk-flutter.
+
 import 'dart:async';
 import 'dart:math';
 
@@ -339,6 +342,30 @@ class RemoteTrackPublication<T extends RemoteTrack> extends TrackPublication<T> 
   Future<void> disable() async {
     if (_enabledPreference == TrackEnabledPreference.disabled) return;
     _enabledPreference = TrackEnabledPreference.disabled;
+    _emitTrackUpdate();
+  }
+
+  // Shaling AI fork patch: public settings helpers for an app that pauses and
+  // resumes a remote video itself.
+
+  /// Sends the current track settings again, even when nothing changed.
+  ///
+  /// [enable] and [disable] return early when the preference is already set,
+  /// so an update that the signal connection dropped is otherwise never
+  /// repeated. Does nothing while the publication is not subscribed.
+  Future<void> resendTrackSettings() async {
+    if (!subscribed) return;
+    _emitTrackUpdate();
+  }
+
+  /// Clears an explicit [enable] / [disable] request, so adaptive-stream
+  /// visibility decides again, and sends the resulting settings.
+  ///
+  /// The request is cleared even while the publication is not subscribed;
+  /// the settings are sent only when it is.
+  Future<void> resetEnabledPreference() async {
+    _enabledPreference = TrackEnabledPreference.unset;
+    if (!subscribed) return;
     _emitTrackUpdate();
   }
 

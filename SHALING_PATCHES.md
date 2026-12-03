@@ -137,6 +137,24 @@ Apps pin only commits listed here. The tip of a line may be ahead of its last ta
 - Drop when upgrading to an upstream release that includes #1302. Keep the sender removal unless upstream has an
   equivalent by then.
 
+### Resend and reset of a remote track's settings
+
+- Problem: an app that pauses a remote video itself (`disable()`) and later hands the decision back has no public
+  way to do two things. `enable()` and `disable()` return early when the preference is already set, so an
+  `UpdateTrackSettings` that the signal connection dropped is never repeated. And the only way out of an explicit
+  disable is an explicit enable, which keeps overriding adaptive-stream visibility afterwards.
+  `sendUpdateTrackSettings()` exists but is `@internal`.
+- Change: two public methods on `RemoteTrackPublication`. `resendTrackSettings()` sends the current settings again
+  when the publication is subscribed. `resetEnabledPreference()` sets the explicit request back to unset, also
+  while the publication is not subscribed, and sends the resulting settings when it is.
+- Files: `lib/src/publication/remote.dart`.
+- Switch: none. The methods are additive and nothing in the SDK calls them.
+- Tests: the `resend and reset` group in `test/publication/remote_track_publication_test.dart` (five tests).
+- Validation: 9 tests in the file passed (4 before); full suite 460 passed / 1 skipped (455 / 1 before). Mutation check, six mutations,
+  each failed at least one test: the resend returning early or ignoring the subscription; the reset keeping the
+  preference, setting it to enabled, not sending, or sending while unsubscribed.
+- Drop when an upstream release offers both, or when no app uses them.
+
 ### Audio RED publication signaling
 
 The 2.9 publisher passed the positive `AudioPublishOptions.red` preference straight to
