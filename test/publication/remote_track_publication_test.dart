@@ -187,6 +187,84 @@ void main() {
       expect(pub.enabled, isTrue, reason: 'the explicit disable is cleared all the same');
     });
 
+    test('a reset made while unsubscribed is sent when the publication is subscribed again', () async {
+      const sid = 'TR_reset_resubscribe';
+      final pub = publication(sid);
+      await subscribe(pub);
+      await pub.disable();
+      await pub.updateTrack(null);
+      expect(pub.subscribed, isFalse);
+      await pub.resetEnabledPreference();
+      final before = settingsFor(sid).length;
+      expect(settingsFor(sid).last.disabled, isTrue, reason: 'the server still holds the disable');
+
+      await subscribe(pub);
+
+      expect(settingsFor(sid).length, before + 1);
+      expect(settingsFor(sid).last.disabled, isFalse);
+      // Sent once: a later resubscription does not repeat it.
+      await pub.updateTrack(null);
+      await subscribe(pub);
+      expect(settingsFor(sid).length, before + 1);
+    });
+
+    test('a reset of an audio publication made while unsubscribed is sent on resubscription', () async {
+      const sid = 'TR_reset_audio';
+      final pub = RemoteTrackPublication<RemoteAudioTrack>(
+        participant: room.remoteParticipants.values.first,
+        info: lk_models.TrackInfo(sid: sid, name: 'audio', type: lk_models.TrackType.AUDIO),
+      );
+      addTearDown(() async => await pub.dispose());
+      await pub.disable();
+      await pub.resetEnabledPreference();
+      final before = settingsFor(sid).length;
+
+      final stream = _FakeMediaStream('stream-$sid');
+      final track = _FakeMediaStreamTrack(id: sid, kind: 'audio');
+      await stream.addTrack(track);
+      await pub.updateTrack(RemoteAudioTrack(TrackSource.microphone, stream, track));
+
+      expect(settingsFor(sid).length, before + 1);
+      expect(settingsFor(sid).last.disabled, isFalse);
+    });
+
+    test('a reset made while the subscription is not allowed is sent once it is allowed and attached', () async {
+      const sid = 'TR_reset_permission';
+      final pub = publication(sid);
+      await subscribe(pub);
+      await pub.disable();
+      await pub.updateSubscriptionAllowed(false);
+      expect(pub.subscribed, isFalse);
+      await pub.resetEnabledPreference();
+      final before = settingsFor(sid).length;
+
+      // The track arrives first, the permission after it.
+      final stream = _FakeMediaStream('stream-$sid-2');
+      final track = _FakeMediaStreamTrack(id: '$sid-2', kind: 'video');
+      await stream.addTrack(track);
+      await pub.updateTrack(RemoteVideoTrack(TrackSource.camera, stream, track));
+      expect(settingsFor(sid).length, before, reason: 'not subscribed while not allowed');
+      await pub.updateSubscriptionAllowed(true);
+
+      expect(settingsFor(sid).length, before + 1);
+      expect(settingsFor(sid).last.disabled, isFalse);
+    });
+
+    test('an explicit disable after an unsent reset replaces it', () async {
+      const sid = 'TR_reset_then_disable';
+      final pub = publication(sid);
+      await pub.disable();
+      await pub.resetEnabledPreference();
+      await pub.disable();
+      final before = settingsFor(sid).length;
+
+      await subscribe(pub);
+
+      expect(settingsFor(sid).length, before, reason: 'nothing left to flush');
+      expect(settingsFor(sid).last.disabled, isTrue);
+      expect(pub.enabled, isFalse);
+    });
+
     test('after resetEnabledPreference() adaptive-stream visibility decides again', () async {
       await room.dispose();
       await connectTestRoom(roomOptions: const RoomOptions(adaptiveStream: true));

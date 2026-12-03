@@ -57,6 +57,11 @@ class RemoteTrackPublication<T extends RemoteTrack> extends TrackPublication<T> 
   /// over visibility.
   TrackEnabledPreference _enabledPreference = TrackEnabledPreference.unset;
 
+  // Shaling AI fork patch: a [resetEnabledPreference] made while the
+  // publication was not subscribed still has to reach the server, which keeps
+  // the last settings it was sent across a resubscription.
+  bool _resetAwaitingSubscription = false;
+
   /// The current desired FPS of the track. This is only available for video tracks that support SVC.
   int? _fps;
   int get fps => _fps ?? 0;
@@ -273,6 +278,8 @@ class RemoteTrackPublication<T extends RemoteTrack> extends TrackPublication<T> 
           _metadataMuted,
           shouldNotify: false, // don't emit event since this is initial state
         );
+        // Shaling AI fork patch: send a reset made while unsubscribed.
+        _flushResetAwaitingSubscription();
       }
     }
 
@@ -336,12 +343,16 @@ class RemoteTrackPublication<T extends RemoteTrack> extends TrackPublication<T> 
   Future<void> enable() async {
     if (_enabledPreference == TrackEnabledPreference.enabled) return;
     _enabledPreference = TrackEnabledPreference.enabled;
+    // Shaling AI fork patch: an explicit request replaces an unsent reset.
+    _resetAwaitingSubscription = false;
     _emitTrackUpdate();
   }
 
   Future<void> disable() async {
     if (_enabledPreference == TrackEnabledPreference.disabled) return;
     _enabledPreference = TrackEnabledPreference.disabled;
+    // Shaling AI fork patch: an explicit request replaces an unsent reset.
+    _resetAwaitingSubscription = false;
     _emitTrackUpdate();
   }
 
@@ -361,11 +372,22 @@ class RemoteTrackPublication<T extends RemoteTrack> extends TrackPublication<T> 
   /// Clears an explicit [enable] / [disable] request, so adaptive-stream
   /// visibility decides again, and sends the resulting settings.
   ///
-  /// The request is cleared even while the publication is not subscribed;
-  /// the settings are sent only when it is.
+  /// The request is cleared even while the publication is not subscribed.
+  /// The settings are then sent as soon as it is subscribed again, because
+  /// the server keeps the last settings it received across a resubscription.
   Future<void> resetEnabledPreference() async {
     _enabledPreference = TrackEnabledPreference.unset;
-    if (!subscribed) return;
+    if (!subscribed) {
+      _resetAwaitingSubscription = true;
+      return;
+    }
+    _resetAwaitingSubscription = false;
+    _emitTrackUpdate();
+  }
+
+  void _flushResetAwaitingSubscription() {
+    if (!_resetAwaitingSubscription || !subscribed) return;
+    _resetAwaitingSubscription = false;
     _emitTrackUpdate();
   }
 
@@ -482,6 +504,9 @@ class RemoteTrackPublication<T extends RemoteTrack> extends TrackPublication<T> 
       // Simply set to null for now
       await updateTrack(null);
     }
+    // Shaling AI fork patch: a track that arrived while the subscription was
+    // not allowed counts as subscribed only from here.
+    _flushResetAwaitingSubscription();
 
     return true;
   }
