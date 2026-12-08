@@ -123,11 +123,12 @@ prepares; on prepares and never prewarms; `AudioRecord` and permission failures 
 returns `prewarmSkipUnavailable`). The race itself is exercised on a device with jdb (holding the WebRTC worker at the
 return of `initRecording()`): stock crashes, the switch on does not.
 
-**Counts** (Flutter 3.38.4): `8706e177` 452 passed, 1 skipped; this patch 460 passed, 1 skipped with the switch
-at its default and again with it forced on (the 8 new Dart tests); JVM `RecordingPrewarmTest` 6/6.
+**Counts** (Flutter 3.38.4): `8706e177` 452 passed, 1 skipped; this patch 463 passed, 1 skipped with the switch
+at its default and again with it forced on (the 11 new Dart tests); JVM `RecordingPrewarmTest` 6/6.
 
 **Mutation check.** Each undo fails at least one test: the Android/switch condition in
-`startLocalRecordingArguments` (1 Dart test), the observer call (1), the code kept in the message (3), the skip branch
+`startLocalRecordingArguments` (1 Dart test), the observer call (1), the code kept in the message (3), the try/catch around the
+callback (1), the skip branch
 calling `prewarm()` instead (4 JVM tests), the `LinkageError` branch (1). The native effect is checked on a device: the
 same jdb steps crash with the switch off and do not with it on.
 

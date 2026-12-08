@@ -106,7 +106,10 @@ class LocalAudioTrack extends LocalTrack with AudioTrack, LocalAudioManagementMi
   /// `setMicrophoneEnabled`, including fast-connect publishes.
   static void Function(String code, String message)? androidRecordingPrewarmErrorObserver;
 
-  static bool _readSkipAndroidRecordingPrewarm() {
+  /// Reads [shouldSkipAndroidRecordingPrewarm]; null or a throwing callback
+  /// is false (stock).
+  @internal
+  static bool readSkipAndroidRecordingPrewarm() {
     final callback = shouldSkipAndroidRecordingPrewarm;
     if (callback == null) return false;
     try {
@@ -175,7 +178,7 @@ class LocalAudioTrack extends LocalTrack with AudioTrack, LocalAudioManagementMi
         await Native.startLocalRecording(startLocalRecordingArguments(
           currentOptions.processing.toMap(),
           isAndroid: isAndroid,
-          skipAndroidPrewarm: isAndroid && _readSkipAndroidRecordingPrewarm(),
+          skipAndroidPrewarm: isAndroid && readSkipAndroidRecordingPrewarm(),
         ));
       } on PlatformException catch (error) {
         // Shaling AI fork patch: see [startLocalRecordingFailure].

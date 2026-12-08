@@ -56,6 +56,32 @@ void main() {
     });
   });
 
+  group('readSkipAndroidRecordingPrewarm', () {
+    test('no callback is stock', () {
+      expect(LocalAudioTrack.readSkipAndroidRecordingPrewarm(), isFalse);
+    });
+
+    test('returns what the callback returns, read on every call', () {
+      var value = false;
+      var calls = 0;
+      LocalAudioTrack.shouldSkipAndroidRecordingPrewarm = () {
+        calls++;
+        return value;
+      };
+      expect(LocalAudioTrack.readSkipAndroidRecordingPrewarm(), isFalse);
+      value = true;
+      expect(LocalAudioTrack.readSkipAndroidRecordingPrewarm(), isTrue);
+      value = false;
+      expect(LocalAudioTrack.readSkipAndroidRecordingPrewarm(), isFalse);
+      expect(calls, 3);
+    });
+
+    test('a callback that throws is stock and does not throw', () {
+      LocalAudioTrack.shouldSkipAndroidRecordingPrewarm = () => throw StateError('boom');
+      expect(LocalAudioTrack.readSkipAndroidRecordingPrewarm(), isFalse);
+    });
+  });
+
   group('startLocalRecordingFailure', () {
     test('prewarm-skip unavailable notifies the observer once and keeps the code in the message', () {
       final seen = <String>[];
