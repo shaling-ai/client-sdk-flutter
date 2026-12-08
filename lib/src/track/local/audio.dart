@@ -11,6 +11,9 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+//
+// Modified by Shaling AI in 2026: Android recording prewarm switch
+// (see SHALING_PATCHES.md). Not part of upstream livekit/client-sdk-flutter.
 
 import 'dart:async';
 
@@ -33,7 +36,87 @@ import '../audio_management.dart';
 import '../options.dart' as track_options;
 import 'local.dart';
 
+/// Shaling AI fork patch: arguments for `Native.startLocalRecording`.
+///
+/// Identical to `processing` unless [skipAndroidPrewarm] is true on Android,
+/// in which case the key `skipRecordingPrewarm` is added. Other platforms
+/// never see the key.
+@internal
+Map<String, dynamic> startLocalRecordingArguments(
+  Map<String, dynamic> processing, {
+  required bool isAndroid,
+  required bool skipAndroidPrewarm,
+}) {
+  if (!isAndroid || !skipAndroidPrewarm) return processing;
+  return <String, dynamic>{...processing, 'skipRecordingPrewarm': true};
+}
+
+/// Shaling AI fork patch: the error code the Android plugin returns when the
+/// prewarm-skip path itself is unavailable (for example a linkage error).
+const String androidRecordingPrewarmSkipUnavailableCode = 'prewarmSkipUnavailable';
+
+/// Shaling AI fork patch: maps a `startLocalRecording` failure to the exception
+/// [LocalAudioTrack.startCapture] throws. For
+/// [androidRecordingPrewarmSkipUnavailableCode] it first notifies
+/// [LocalAudioTrack.androidRecordingPrewarmErrorObserver] and keeps the code in
+/// the message. Other codes map exactly as before the patch.
+@internal
+track_options.AudioProcessingException startLocalRecordingFailure(PlatformException error) {
+  if (error.code == androidRecordingPrewarmSkipUnavailableCode) {
+    final message = (error.message ?? '').trim();
+    try {
+      LocalAudioTrack.androidRecordingPrewarmErrorObserver?.call(error.code, message);
+    } catch (observerError) {
+      logger.warning('androidRecordingPrewarmErrorObserver threw: $observerError');
+    }
+    return track_options.AudioProcessingException(
+      _audioProcessingFailureReason(error.code),
+      message.isEmpty ? error.code : '${error.code}: $message',
+    );
+  }
+  return track_options.AudioProcessingException(
+    _audioProcessingFailureReason(error.code),
+    error.message ?? '',
+  );
+}
+
 class LocalAudioTrack extends LocalTrack with AudioTrack, LocalAudioManagementMixin {
+  /// Shaling AI fork patch: Android recording prewarm switch.
+  ///
+  /// Read every time [startCapture] runs on Android. Null, false, or a callback
+  /// that throws means stock behavior: the plugin calls
+  /// `JavaAudioDeviceModule.prewarmRecording(options)`, which applies platform
+  /// audio processing options, creates the `AudioRecord` and starts the Java
+  /// record thread before WebRTC's native `InitRecording`.
+  ///
+  /// True: the plugin applies the platform audio processing options and
+  /// creates the `AudioRecord`, but does not start recording or the record
+  /// thread; WebRTC starts both from its native `StartRecording`, after
+  /// `InitRecording` has stored its buffer size. This removes the window in
+  /// which a prewarmed record thread can deliver a 0-frame buffer
+  /// (livekit/libwebrtc#358). The microphone starts recording later (after
+  /// negotiation). Not compatible with `PreConnectAudioBuffer`, which needs
+  /// samples before publish.
+  static bool Function()? shouldSkipAndroidRecordingPrewarm;
+
+  /// Shaling AI fork patch: called (synchronously, errors swallowed) when the
+  /// Android plugin reports that the prewarm-skip path is unavailable
+  /// ([androidRecordingPrewarmSkipUnavailableCode]), before [startCapture]
+  /// throws. Lets an app alarm on it from one place for every caller of
+  /// `setMicrophoneEnabled`, including fast-connect publishes.
+  static void Function(String code, String message)? androidRecordingPrewarmErrorObserver;
+
+  static bool _readSkipAndroidRecordingPrewarm() {
+    final callback = shouldSkipAndroidRecordingPrewarm;
+    if (callback == null) return false;
+    try {
+      return callback();
+    } catch (error) {
+      logger.warning('shouldSkipAndroidRecordingPrewarm threw: $error');
+      return false;
+    }
+  }
+
   // Options used for this track
   @override
   covariant track_options.AudioCaptureOptions currentOptions;
@@ -87,12 +170,16 @@ class LocalAudioTrack extends LocalTrack with AudioTrack, LocalAudioManagementMi
       try {
         // Match Swift: start the ADM before publishing so capture-time audio
         // processing options are applied before WebRTC opens the microphone.
-        await Native.startLocalRecording(currentOptions.processing.toMap());
+        // Shaling AI fork patch: see [shouldSkipAndroidRecordingPrewarm].
+        final isAndroid = lkPlatformIs(PlatformType.android);
+        await Native.startLocalRecording(startLocalRecordingArguments(
+          currentOptions.processing.toMap(),
+          isAndroid: isAndroid,
+          skipAndroidPrewarm: isAndroid && _readSkipAndroidRecordingPrewarm(),
+        ));
       } on PlatformException catch (error) {
-        throw track_options.AudioProcessingException(
-          _audioProcessingFailureReason(error.code),
-          error.message ?? '',
-        );
+        // Shaling AI fork patch: see [startLocalRecordingFailure].
+        throw startLocalRecordingFailure(error);
       }
     }
   }

@@ -80,6 +80,57 @@ Apps pin only commits listed here. The tip of a line may be ahead of its last ta
 
 ## Patches
 
+### Android recording prewarm switch (crash fix, off by default)
+
+| | |
+|---|---|
+| Files | `lib/src/track/local/audio.dart`, `android/src/main/kotlin/io/livekit/plugin/LiveKitPlugin.kt`, `android/src/main/kotlin/io/livekit/plugin/RecordingPrewarm.kt` (new), `android/src/main/java/org/webrtc/audio/LKRecordingPrewarmAccess.java` (new), `android/consumer-rules.pro` (new), `android/build.gradle` |
+| Switch | `LocalAudioTrack.shouldSkipAndroidRecordingPrewarm` (`bool Function()?`), read every time `startCapture()` runs on Android. Null, false or a throwing callback = stock. Observer: `LocalAudioTrack.androidRecordingPrewarmErrorObserver` |
+| Upstream | livekit/libwebrtc#358 (open, unfixed in `144.7559.15` and `150.7871.10`). Related: #315 / #320 |
+| Drop when | the line moves to a WebRTC-SDK whose `audio_record_jni.cc` never delivers a 0-frame buffer (fix of #358), or to a `livekit_client` that no longer prewarms on Android |
+
+**Problem.** On Android, `LocalAudioTrack.startCapture()` asks the plugin to call
+`JavaAudioDeviceModule.prewarmRecording(options)`, which applies the platform audio processing options, creates the
+`AudioRecord` and starts the Java record thread before WebRTC's native `AudioRecordJni::InitRecording`.
+`WebRtcAudioRecord.initRecording()` sets its "native called init" flag and releases its lock before native code stores
+`frames_per_buffer_`. In that window the record thread delivers a buffer with 0 frames. Release builds do not check
+the frame count, so the capture resampler is created with ratio 0, `ChunkSize()` becomes `SIZE_MAX`, and
+`SincResampler::Resample` writes past its buffer (SIGSEGV on `AudioRecordJava` with `144.7559.09`; with libc++
+hardening, SIGABRT). It can only happen on the first microphone open of a Flutter engine.
+
+**Change.** With the switch on, the plugin does the first two steps of `prewarmRecording(options)` and not the third:
+it applies the platform audio processing options and creates the `AudioRecord` (`initRecordingIfNeeded()`), but does
+not start recording or the record thread. WebRTC starts both from native `StartRecording`, after `InitRecording` has
+stored the buffer size. If the `AudioRecord` cannot be created, the plugin returns `applyFailed`, the same code stock
+returns (there through an `AssertionError`). A `LinkageError` from the same-package helper returns
+`prewarmSkipUnavailable`; `startCapture()` reports it to `androidRecordingPrewarmErrorObserver` and keeps the code in
+the `AudioProcessingException` message. `LKRecordingPrewarmAccess` must live in package `org.webrtc.audio` to reach
+package-private `WebRtcAudioRecord` members; `consumer-rules.pro` keeps it there under R8.
+
+**Behavior with the switch on.** The microphone starts recording when WebRTC's voice engine starts sending (after the
+track is negotiated), not when the track is created. Samples read before native `InitRecording` were never delivered
+to WebRTC anyway, so no audio that used to reach the network is lost; the first buffer arrives later by the time
+`AudioRecord.startRecording()` takes. Not compatible with `PreConnectAudioBuffer`, which needs samples before publish.
+`stopLocalRecording()` does not release a created but unstarted `AudioRecord` (`stopRecordingIfNeeded()` only releases
+when the record thread exists); native `StopRecording` does, and the next `InitRecording` reuses it. A failed
+`AudioRecord.startRecording()` inside native `StartRecording` leaves WebRTC's start flag set, as it does on stock when
+the prewarmed start fails; that is a WebRTC defect outside this patch.
+
+**Tests.** `test/track/android_recording_prewarm_switch_test.dart` (arguments: key only on Android with the switch on,
+map unchanged otherwise; failure mapping: observer called once for `prewarmSkipUnavailable`, code kept in the message,
+other codes unchanged). `android/src/test/kotlin/io/livekit/plugin/RecordingPrewarmTest.kt` (stock prewarms and never
+prepares; on prepares and never prewarms; `AudioRecord` and permission failures keep `applyFailed`; `LinkageError`
+returns `prewarmSkipUnavailable`). The race itself is exercised on a device with jdb (holding the WebRTC worker at the
+return of `initRecording()`): stock crashes, the switch on does not.
+
+**Counts** (Flutter 3.38.4): `8706e177` 452 passed, 1 skipped; this patch 460 passed, 1 skipped with the switch
+at its default and again with it forced on (the 8 new Dart tests); JVM `RecordingPrewarmTest` 6/6.
+
+**Mutation check.** Each undo fails at least one test: the Android/switch condition in
+`startLocalRecordingArguments` (1 Dart test), the observer call (1), the code kept in the message (3), the skip branch
+calling `prewarm()` instead (4 JVM tests), the `LinkageError` branch (1). The native effect is checked on a device: the
+same jdb steps crash with the switch off and do not with it on.
+
 ### Publisher negotiation and simulcast
 
 - [Upstream #1238](https://github.com/livekit/client-sdk-flutter/pull/1238) re-applies the last
