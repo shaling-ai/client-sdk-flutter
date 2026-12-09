@@ -54,10 +54,11 @@ dependencies:
   dart_jsonwebtoken: ^3.3.2
   json_annotation: ^4.9.0
 
-  # Fix version to avoid version conflicts between WebRTC-SDK pods, which both this package and flutter_webrtc depend on.
-  # Shaling AI fork patch P3: apps override this with flutter_webrtc 1.5.2 from
-  # shaling-ai/flutter-webrtc, which pins the same WebRTC-SDK as ios/livekit_client.podspec.
-  flutter_webrtc: 1.5.2
+  # Keep the Darwin WebRTC-SDK pin paired with both native podspecs.
+  flutter_webrtc:
+    git:
+      url: https://github.com/shaling-ai/flutter-webrtc.git
+      ref: 53d92f000a7e2b70437399bc9427c7ac47ddb39c
   dart_webrtc: ^1.8.0
 
 dev_dependencies:

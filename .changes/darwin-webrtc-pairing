@@ -1,0 +1,1 @@
+patch type="fixed" "Resolve the matching WebRTC-SDK on Darwin without a host override."

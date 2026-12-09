@@ -179,6 +179,7 @@ class LocalParticipant extends Participant<LocalTrackPublication> {
     publishOptions ??= track.lastPublishOptions ?? room.roomOptions.defaultAudioPublishOptions;
 
     final red = publishOptions.red ?? true;
+    final correctRed = useCorrectAudioRedSignaling || room.roomOptions.useCorrectAudioRedSignaling;
     final audioEncoding = publishOptions.encoding ?? AudioEncoding.presetMusic;
     final List<rtc.RTCRtpEncoding> encodings = [audioEncoding.toRTCRtpEncoding()];
 
@@ -197,7 +198,7 @@ class LocalParticipant extends Participant<LocalTrackPublication> {
         stream: buildStreamId(publishOptions, track.source),
         disableDtx: !publishOptions.dtx,
         // Shaling AI fork patch: RED is a positive option; the wire field is negative.
-        disableRed: room.e2eeManager != null || (useCorrectAudioRedSignaling ? !red : red),
+        disableRed: room.e2eeManager != null || (correctRed ? !red : red),
         encryption: room.roomOptions.lkEncryptionType,
       );
 
