@@ -12,6 +12,9 @@
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * See the License for the specific language governing permissions and
  * limitations under the License.
+ *
+ * Modified by Shaling AI in 2026: Android recording prewarm switch
+ * (see SHALING_PATCHES.md). Not part of upstream livekit/client-sdk-flutter.
  */
 
 package io.livekit.plugin
@@ -19,6 +22,7 @@ package io.livekit.plugin
 import android.annotation.SuppressLint
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import androidx.annotation.NonNull
 
 import io.flutter.embedding.engine.plugins.FlutterPlugin
@@ -38,6 +42,7 @@ import org.webrtc.audio.AudioProcessingImplementation
 import org.webrtc.audio.AudioProcessingMode
 import org.webrtc.audio.AudioProcessingOptions
 import org.webrtc.audio.AudioProcessingOptionsResult
+import org.webrtc.audio.LKRecordingPrewarmAccess
 import org.webrtc.audio.AudioProcessingState
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -265,19 +270,29 @@ class LiveKitPlugin : FlutterPlugin, MethodCallHandler {
 
     val executor = audioDeviceModuleExecutorOrError(result, "rejectedPlatformUnavailable") ?: return
     val options = audioProcessingOptions(call)
+    // Shaling AI fork patch: Android recording prewarm switch (see SHALING_PATCHES.md).
+    val skipPrewarm = call.argument<Boolean>(RecordingPrewarm.SKIP_ARGUMENT) == true
     try {
       executor.execute {
-        try {
-          // prewarmRecording applies Android platform AP and prepares recording
-          // without setting the client-start flag. WebRTC exposes this as void,
-          // so only thrown failures can be surfaced here.
-          audioDeviceModule.prewarmRecording(options)
-          mainHandler.post {
-            result.success(null)
+        // prewarmRecording applies Android platform AP and prepares recording
+        // without setting the client-start flag. WebRTC exposes this as void,
+        // so only thrown failures can be surfaced here.
+        val outcome = RecordingPrewarm.run(skipPrewarm, object : RecordingPrewarm.Target {
+          override fun prewarm() = audioDeviceModule.prewarmRecording(options)
+          override fun prepareWithoutStartingRecording() =
+            LKRecordingPrewarmAccess.prepareWithoutStartingRecording(audioDeviceModule, options)
+        })
+        when (outcome) {
+          is RecordingPrewarm.Outcome.Prewarmed -> mainHandler.post { result.success(null) }
+          is RecordingPrewarm.Outcome.Skipped -> {
+            Log.i("LKPlugin", "startLocalRecording: recording prewarm skipped (Shaling AI fork patch)")
+            mainHandler.post { result.success(null) }
           }
-        } catch (error: Throwable) {
-          mainHandler.post {
-            result.error("applyFailed", error.message, null)
+          is RecordingPrewarm.Outcome.Failed -> {
+            if (outcome.code == RecordingPrewarm.UNAVAILABLE_CODE) {
+              Log.e("LKPlugin", "startLocalRecording: prewarm skip unavailable: ${outcome.message}")
+            }
+            mainHandler.post { result.error(outcome.code, outcome.message, null) }
           }
         }
       }

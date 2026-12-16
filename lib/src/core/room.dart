@@ -618,7 +618,8 @@ class Room extends DisposableChangeNotifier with EventsEmittable<RoomEvent> {
       ),
     )
     ..on<EngineSubscribedCodecRefreshRequestedEvent>((event) async {
-      if (!refreshVideoLayersAfterPublisherAnswer || !roomOptions.dynacast || _serverVersion == '0.15.1') {
+      final refresh = refreshVideoLayersAfterPublisherAnswer || roomOptions.refreshVideoLayersAfterPublisherAnswer;
+      if (!refresh || !roomOptions.dynacast || _serverVersion == '0.15.1') {
         return;
       }
       final publications = localParticipant?.videoTrackPublications.toList() ?? [];
