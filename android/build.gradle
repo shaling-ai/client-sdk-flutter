@@ -55,6 +55,8 @@ android {
 
     defaultConfig {
         minSdk = 21
+        // Shaling AI fork patch: keep rules for the recording prewarm switch.
+        consumerProguardFiles "consumer-rules.pro"
     }
 
     dependencies {

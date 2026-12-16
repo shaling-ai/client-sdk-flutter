@@ -21,7 +21,7 @@ import 'package:livekit_client/src/proto/livekit_rtc.pb.dart' as rtc;
 import '../mock/e2ee_fake_manager.dart';
 
 class _RecordingEngine extends Engine {
-  _RecordingEngine() : super(connectOptions: const ConnectOptions(), roomOptions: const RoomOptions());
+  _RecordingEngine(RoomOptions options) : super(connectOptions: const ConnectOptions(), roomOptions: options);
 
   late rtc.AddTrackRequest request;
   final captured = StateError('Captured publish request before negotiation');
@@ -68,13 +68,13 @@ void main() {
     ('encrypted, enabled', const AudioPublishOptions(red: true), true, true),
     ('encrypted, disabled', const AudioPublishOptions(red: false), true, true),
   ]) {
-    for (final corrected in [false, true]) {
-      test('microphone publication signals the RED preference ($label, corrected=$corrected)', () async {
-        if (corrected) {
+    for (final mode in ['stock', 'per-room', 'global']) {
+      test('microphone publication signals the RED preference ($label, mode=$mode)', () async {
+        if (mode == 'global') {
           LocalParticipant.useCorrectAudioRedSignaling = true;
           addTearDown(() => LocalParticipant.useCorrectAudioRedSignaling = false);
         }
-        final engine = _RecordingEngine();
+        final engine = _RecordingEngine(RoomOptions(useCorrectAudioRedSignaling: mode == 'per-room'));
         final room = _Room(
           engine: engine,
           e2eeManager: encrypted ? TestE2EEManager() : null,
@@ -88,7 +88,7 @@ void main() {
 
         await expectLater(
             participant.publishAudioTrack(_AudioTrack(), publishOptions: options), throwsA(same(engine.captured)));
-        expect(engine.request.disableRed, corrected ? expectedDisableRed : encrypted || (options?.red ?? true));
+        expect(engine.request.disableRed, mode != 'stock' ? expectedDisableRed : encrypted || (options?.red ?? true));
       });
     }
   }

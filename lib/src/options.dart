@@ -264,6 +264,12 @@ class RoomOptions {
   /// simulcast requires dynacast
   final bool dynacast;
 
+  /// Signal the inverse of the microphone RED preference in disableRed.
+  final bool useCorrectAudioRedSignaling;
+
+  /// Re-apply subscribed video layers after a publisher answer on this room.
+  final bool refreshVideoLayersAfterPublisherAnswer;
+
   /// Set this to false in case you would like to stop the track yourself.
   /// If you set this to false, make sure you call [Track.stop].
   /// Defaults to true.
@@ -297,6 +303,8 @@ class RoomOptions {
     this.defaultAudioOutputOptions = const AudioOutputOptions(),
     this.adaptiveStream = false,
     this.dynacast = false,
+    this.useCorrectAudioRedSignaling = false,
+    this.refreshVideoLayersAfterPublisherAnswer = false,
     this.stopLocalTrackOnUnpublish = true,
     this.e2eeOptions,
     this.encryption,
@@ -314,6 +322,8 @@ class RoomOptions {
     AudioOutputOptions? defaultAudioOutputOptions,
     bool? adaptiveStream,
     bool? dynacast,
+    bool? useCorrectAudioRedSignaling,
+    bool? refreshVideoLayersAfterPublisherAnswer,
     bool? stopLocalTrackOnUnpublish,
     E2EEOptions? e2eeOptions,
     E2EEOptions? encryption,
@@ -329,6 +339,11 @@ class RoomOptions {
       defaultAudioOutputOptions: defaultAudioOutputOptions ?? this.defaultAudioOutputOptions,
       adaptiveStream: adaptiveStream ?? this.adaptiveStream,
       dynacast: dynacast ?? this.dynacast,
+      useCorrectAudioRedSignaling: useCorrectAudioRedSignaling ?? this.useCorrectAudioRedSignaling,
+      refreshVideoLayersAfterPublisherAnswer:
+          refreshVideoLayersAfterPublisherAnswer ?? this.refreshVideoLayersAfterPublisherAnswer,
+      // ignore: deprecated_member_use_from_same_package
+      enableVisualizer: enableVisualizer,
       stopLocalTrackOnUnpublish: stopLocalTrackOnUnpublish ?? this.stopLocalTrackOnUnpublish,
       // ignore: deprecated_member_use_from_same_package
       e2eeOptions: e2eeOptions ?? this.e2eeOptions,

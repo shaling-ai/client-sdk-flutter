@@ -80,6 +80,153 @@ Apps pin only commits listed here. The tip of a line may be ahead of its last ta
 
 ## Patches
 
+### Android recording prewarm switch (crash fix, off by default)
+
+| | |
+|---|---|
+| Files | `lib/src/track/local/audio.dart`, `android/src/main/kotlin/io/livekit/plugin/LiveKitPlugin.kt`, `android/src/main/kotlin/io/livekit/plugin/RecordingPrewarm.kt` (new), `android/src/main/java/org/webrtc/audio/LKRecordingPrewarmAccess.java` (new), `android/consumer-rules.pro` (new), `android/build.gradle` |
+| Switch | `LocalAudioTrack.shouldSkipAndroidRecordingPrewarm` (`bool Function()?`), read every time `startCapture()` runs on Android. Null, false or a throwing callback = stock. Observer: `LocalAudioTrack.androidRecordingPrewarmErrorObserver` |
+| Upstream | livekit/libwebrtc#358 (open, unfixed in `144.7559.15` and `150.7871.10`). Related: #315 / #320 |
+| Drop when | the line moves to a WebRTC-SDK whose `audio_record_jni.cc` never delivers a 0-frame buffer (fix of #358), or to a `livekit_client` that no longer prewarms on Android |
+
+**Problem.** On Android, `LocalAudioTrack.startCapture()` asks the plugin to call
+`JavaAudioDeviceModule.prewarmRecording(options)`, which applies the platform audio processing options, creates the
+`AudioRecord` and starts the Java record thread before WebRTC's native `AudioRecordJni::InitRecording`.
+`WebRtcAudioRecord.initRecording()` sets its "native called init" flag and releases its lock before native code stores
+`frames_per_buffer_`. In that window the record thread delivers a buffer with 0 frames. Release builds do not check
+the frame count, so the capture resampler is created with ratio 0, `ChunkSize()` becomes `SIZE_MAX`, and
+`SincResampler::Resample` writes past its buffer (SIGSEGV on `AudioRecordJava` with `144.7559.09`; with libc++
+hardening, SIGABRT). It can only happen on the first microphone open of a Flutter engine.
+
+**Change.** With the switch on, the plugin does the first two steps of `prewarmRecording(options)` and not the third:
+it applies the platform audio processing options and creates the `AudioRecord` (`initRecordingIfNeeded()`), but does
+not start recording or the record thread. WebRTC starts both from native `StartRecording`, after `InitRecording` has
+stored the buffer size. If the `AudioRecord` cannot be created, the plugin returns `applyFailed`, the same code stock
+returns (there through an `AssertionError`). A `LinkageError` from the same-package helper returns
+`prewarmSkipUnavailable`; `startCapture()` reports it to `androidRecordingPrewarmErrorObserver` and keeps the code in
+the `AudioProcessingException` message. `LKRecordingPrewarmAccess` must live in package `org.webrtc.audio` to reach
+package-private `WebRtcAudioRecord` members; `consumer-rules.pro` keeps it there under R8.
+
+**Behavior with the switch on.** The microphone starts recording when WebRTC's voice engine starts sending (after the
+track is negotiated), not when the track is created. Samples read before native `InitRecording` were never delivered
+to WebRTC anyway, so no audio that used to reach the network is lost; the first buffer arrives later by the time
+`AudioRecord.startRecording()` takes. Not compatible with `PreConnectAudioBuffer`, which needs samples before publish.
+`stopLocalRecording()` does not release a created but unstarted `AudioRecord` (`stopRecordingIfNeeded()` only releases
+when the record thread exists); native `StopRecording` does, and the next `InitRecording` reuses it. A failed
+`AudioRecord.startRecording()` inside native `StartRecording` leaves WebRTC's start flag set, as it does on stock when
+the prewarmed start fails; that is a WebRTC defect outside this patch.
+
+**Tests.** `test/track/android_recording_prewarm_switch_test.dart` (arguments: key only on Android with the switch on,
+map unchanged otherwise; failure mapping: observer called once for `prewarmSkipUnavailable`, code kept in the message,
+other codes unchanged). `android/src/test/kotlin/io/livekit/plugin/RecordingPrewarmTest.kt` (stock prewarms and never
+prepares; on prepares and never prewarms; `AudioRecord` and permission failures keep `applyFailed`; `LinkageError`
+returns `prewarmSkipUnavailable`). The race itself is exercised on a device with jdb (holding the WebRTC worker at the
+return of `initRecording()`): stock crashes, the switch on does not.
+
+**Counts** (Flutter 3.38.4): `8706e177` 452 passed, 1 skipped; this patch 463 passed, 1 skipped with the switch
+at its default and again with it forced on (the 11 new Dart tests); JVM `RecordingPrewarmTest` 6/6.
+
+**Mutation check.** Each undo fails at least one test: the Android/switch condition in
+`startLocalRecordingArguments` (1 Dart test), the observer call (1), the code kept in the message (3), the try/catch around the
+callback (1), the skip branch
+calling `prewarm()` instead (4 JVM tests), the `LinkageError` branch (1). The native effect is checked on a device: the
+same jdb steps crash with the switch off and do not with it on.
+
+### Darwin: `flutter_webrtc` from the paired git commit
+
+| | |
+|---|---|
+| Files | `pubspec.yaml`, `.changes/darwin-webrtc-pairing` |
+| Switch | None. A dependency source cannot be switched at run time. |
+| Upstream | flutter-webrtc/flutter-webrtc#2158 (the WebRTC-SDK pin of P3 and of `flutter_webrtc` patch W1) |
+| Drop when | the line moves to an upstream `livekit_client` whose podspecs and whose hosted `flutter_webrtc` pin the same WebRTC-SDK |
+
+**Change.** `pubspec.yaml` takes `flutter_webrtc` from
+[shaling-ai/flutter-webrtc](https://github.com/shaling-ai/flutter-webrtc) commit
+`53d92f000a7e2b70437399bc9427c7ac47ddb39c` instead of hosted `1.5.2`. That commit pins `WebRTC-SDK 144.7559.10` in its
+iOS and macOS podspecs, the version both podspecs of this package pin (P3), and `144.7559.09` on Android, as this
+package does. An app that depends on this package and nothing else now resolves one WebRTC-SDK on Darwin without an
+override of its own.
+
+**What it changes for apps.** Pub allows one source per package. An app that declares `flutter_webrtc` itself, hosted
+or from another git commit, must put that declaration under `dependency_overrides`; the root override wins. An
+override that points at stock hosted `1.5.2` brings back the pod version conflict described under P3. An app that
+already overrides `flutter_webrtc` with a commit of the fork's `shaling/v1.5.2` line is not affected.
+
+**Open.** `pubspec.lock` of this repository still records the hosted source; regenerate it with the line's Flutter
+version when the line next changes a dependency. Nothing reads this file in an app build.
+
+**Tests.** None: dependency resolution is checked by `flutter pub get` in each app.
+
+### Darwin: recording recovery for an app that owns the audio session
+
+| | |
+|---|---|
+| Files | `shared_swift/LiveKitPlugin.swift` |
+| Switch | The new entry `LiveKitPlugin.withExternallyManagedRecordingRecoveryPolicy` is used only by an app that calls it. `withRecordingRecoveryPolicy` accepts and rejects the same states as before. |
+| Upstream | Not reported yet. The recovery scope itself is a fork patch. |
+| Drop when | the recovery scope is dropped |
+
+**Change.** The recording-recovery scope (`withRecordingRecoveryPolicy`) required automatic session management and a
+cached `playAndRecord` category. The second entry is for an app that configures and activates `AVAudioSession`
+itself: it requires automatic management to be off, an active session and recording enabled, and shares the
+serialization of the first entry (a second scope on the same observer throws `recoveryInProgress`). iOS only.
+
+**Tests.** `scripts/tests/test_recording_recovery_policy.py` covers the first entry. The second entry has no
+automated test yet.
+
+### Darwin: idle audio engine cleanup scope
+
+| | |
+|---|---|
+| Files | `shared_swift/LiveKitPlugin.swift` |
+| Switch | `LiveKitPlugin.withIdleAudioEngineCleanup` is used only by an app that calls it. Outside the scope nothing changes. |
+| Upstream | Not reported yet. |
+| Drop when | upstream can tear down an idle audio engine without writing `AVAudioSession` |
+
+**Change.** Inside the scope the engine observer's lifecycle callbacks do not configure and do not deactivate
+`AVAudioSession`. The caller must have established that no component owns the audio device. The scope excludes the
+recovery scope and itself on the same observer (`recoveryInProgress`); the flag is cleared when the operation
+returns or throws. Writes that were skipped are not replayed afterwards. iOS only.
+
+**Known limits. Close them before an app uses the scope.**
+
+- `applyCachedConfiguration()`, reached from the `configureNativeAudio` method call, does not check the scope and can
+  still write the session while a cleanup runs.
+- The lifecycle callbacks read the flag under the observer lock and write the session after releasing it, so a
+  callback that read the flag just before the scope began can still write inside it.
+- The flags belong to one observer instance while the static bridge holds the most recently registered observer. With
+  two Flutter engines, a scope entered through the bridge does not cover the other engine's observer.
+
+**Tests.** None yet. The Swift harness in `scripts/tests/` needs both new scopes, write and deactivation counters,
+and the two interleavings above.
+
+### Per-room forms of the RED and layer-refresh switches
+
+| | |
+|---|---|
+| Files | `lib/src/options.dart`, `lib/src/core/room.dart`, `lib/src/participant/local.dart`, `test/publication/audio_red_test.dart`, `test/track/subscribed_codec_refresh_test.dart` |
+| Switch | `RoomOptions.useCorrectAudioRedSignaling` and `RoomOptions.refreshVideoLayersAfterPublisherAnswer`, both `false` by default. Each is combined with its process-wide switch by OR: a room option cannot turn off a switch that is on process-wide. |
+| Upstream | Same as the two entries below: upstream 2.14 for RED, upstream #1238 for the layer refresh |
+| Drop when | the backport it belongs to is dropped |
+
+**Change.** The two process-wide switches below can also be turned on for one room through `RoomOptions`, so an app
+with several kinds of rooms can opt in for some of them. With both room options false and the process-wide switches
+unchanged, the publish request and the layer refresh are as before.
+
+**Side effects on existing callers.**
+
+- `RoomOptions.copyWith` now carries `enableVisualizer` over. Before, a copy lost it.
+- The process-wide RED switch is read before `track.start()` is awaited, not after. An app that flips the switch
+  while a publish is in flight can see the other value.
+- `RoomOptions` has two more getters and `copyWith` two more named parameters. A class that implements `RoomOptions`
+  or overrides `copyWith` must add them.
+
+**Tests.** `test/publication/audio_red_test.dart` runs every RED case in three modes (stock, room option,
+process-wide switch). `test/track/subscribed_codec_refresh_test.dart` checks that a room with the option refreshes
+its layers and that another room in the same process, without it, does not. `copyWith` and the read order of the
+RED switch have no test.
+
 ### Publisher negotiation and simulcast
 
 - [Upstream #1238](https://github.com/livekit/client-sdk-flutter/pull/1238) re-applies the last
@@ -155,7 +302,7 @@ Drop the switch and backport when adopting [upstream 2.14](https://github.com/li
 | | |
 |---|---|
 | Files | `ios/livekit_client.podspec`, `macos/livekit_client.podspec`. No Dart, Swift or Android change. |
-| Pairs with | `flutter_webrtc` 1.5.2 from [shaling-ai/flutter-webrtc](https://github.com/shaling-ai/flutter-webrtc) line `shaling/v1.5.2`, patch W1, which pins the same binary. `pubspec.yaml` keeps `flutter_webrtc: 1.5.2`; the app overrides it with that git commit. |
+| Pairs with | `flutter_webrtc` 1.5.2 from [shaling-ai/flutter-webrtc](https://github.com/shaling-ai/flutter-webrtc) line `shaling/v1.5.2`, patch W1, which pins the same binary. Since the entry [Darwin: `flutter_webrtc` from the paired git commit](#darwin-flutter_webrtc-from-the-paired-git-commit), `pubspec.yaml` takes that fork commit itself. |
 | Switch | None. This is a crash fix inside the native binary; nothing that works on `.09` changes. |
 | Upstream | flutter-webrtc/flutter-webrtc#2158 (in `flutter_webrtc 1.6.0+hotfix.1`). Upstream `livekit_client` 2.10.0 and 2.11.0 still pin `.09`. |
 | Drop when | The line moves to an upstream `livekit_client` whose podspec pins `144.7559.10` or later. |
