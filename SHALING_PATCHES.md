@@ -78,6 +78,7 @@ Apps pin only commits listed here. The tip of a line may be ahead of its last ta
 | `shaling/v2.9.0-2` | `b3e7057d6f33e8fac4dfea54e55453b82b76ec53` | `v2.9.0` (`8f86c55`) | P1, with its lock-timeout follow-up (#1) |
 | `shaling/v2.9.0-3` | `228e27c7b2712f82d906f8c01d87faa68d1472fe` | `v2.9.0` (`8f86c55`) | P1 and P2 (#4) |
 | `shaling/v2.9.0-4` | `60e88bd46228fdb77ec42b8aee01e04519f73e98` | `v2.9.0` (`8f86c55`) | P1 to P3, audio RED publication signaling, publisher negotiation and simulcast, the per-room switches, the Darwin `flutter_webrtc` pairing and audio session scopes, the Android recording prewarm switch (#12) |
+| `shaling/v2.9.0-5` | `0d271651da9dc4139c91b7a72c315ce957c2abc9` | `v2.9.0` (`8f86c55`) | All patches from `shaling/v2.9.0-4`, opt-in full reconnect republish recovery (#9) and remote track settings helpers (#10) |
 
 ## Patches
 
