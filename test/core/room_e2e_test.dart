@@ -68,7 +68,7 @@ void main() {
 
   // Shaling AI fork patch: tests of upstream #1302.
   test('failed republish propagates by default', () async {
-    expect(room.roomOptions.recoverFailedTrackRepublish, isFalse);
+    expect(room.recoverFailedTrackRepublish, isFalse);
     final participant = room.localParticipant!;
     final failure = StateError('republish failed');
     final track = _FailingAudioTrack('local_audio_1', failure);
@@ -84,8 +84,7 @@ void main() {
 
   group('full reconnect', () {
     setUp(() {
-      room.engine.roomOptions = room.roomOptions.copyWith(recoverFailedTrackRepublish: true);
-      expect(room.roomOptions.copyWith().recoverFailedTrackRepublish, isTrue);
+      room.recoverFailedTrackRepublish = true;
     });
 
     test('republish failures do not stop other tracks or the reconnection', () async {

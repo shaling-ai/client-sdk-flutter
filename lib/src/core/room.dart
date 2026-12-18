@@ -122,6 +122,12 @@ class Room extends DisposableChangeNotifier with EventsEmittable<RoomEvent> {
   UnmodifiableListView<Participant> get activeSpeakers => UnmodifiableListView<Participant>(_activeSpeakers);
   List<Participant> _activeSpeakers = [];
 
+  // Shaling AI fork patch: keep the opt-in independent of options captured by connect().
+  /// Continue with the remaining tracks after a failed full-reconnect publish
+  /// and suppress completion if the connection has since dropped.
+  /// Set once per room before reconnecting. Defaults to the original behavior.
+  bool recoverFailedTrackRepublish = false;
+
   @internal
   final Engine engine;
   // suppport for multiple event listeners
@@ -576,8 +582,7 @@ class Room extends DisposableChangeNotifier with EventsEmittable<RoomEvent> {
       await localParticipant?.rePublishAllTracks();
       // Shaling AI fork patch: upstream #1302. The room may have closed or
       // started another reconnect while the tracks were republished.
-      if (roomOptions.recoverFailedTrackRepublish &&
-          (engine.isClosed || connectionState != ConnectionState.connected)) return;
+      if (recoverFailedTrackRepublish && (engine.isClosed || connectionState != ConnectionState.connected)) return;
 
       for (var participant in _remoteParticipants.toList()) {
         for (var pub in participant.trackPublications.values.toList()) {
