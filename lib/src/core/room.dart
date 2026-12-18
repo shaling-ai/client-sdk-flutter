@@ -12,7 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Modified by Shaling AI in 2026: handling of out-of-date ParticipantInfo, refresh paused publisher layers.
+// Modified by Shaling AI in 2026: handling of out-of-date ParticipantInfo, refresh paused publisher layers,
+// finish a full reconnect after a track fails to republish
 // (see SHALING_PATCHES.md). Not part of upstream livekit/client-sdk-flutter.
 
 import 'dart:async';
@@ -120,6 +121,12 @@ class Room extends DisposableChangeNotifier with EventsEmittable<RoomEvent> {
   /// a list of participants that are actively speaking, including local participant.
   UnmodifiableListView<Participant> get activeSpeakers => UnmodifiableListView<Participant>(_activeSpeakers);
   List<Participant> _activeSpeakers = [];
+
+  // Shaling AI fork patch: keep the opt-in independent of options captured by connect().
+  /// Continue with the remaining tracks after a failed full-reconnect publish
+  /// and suppress completion if the connection has since dropped.
+  /// Set once per room before reconnecting. Defaults to the original behavior.
+  bool recoverFailedTrackRepublish = false;
 
   @internal
   final Engine engine;
@@ -573,6 +580,9 @@ class Room extends DisposableChangeNotifier with EventsEmittable<RoomEvent> {
     ..on<EngineRestartedEvent>((event) async {
       // re-publish all tracks
       await localParticipant?.rePublishAllTracks();
+      // Shaling AI fork patch: upstream #1302. The room may have closed or
+      // started another reconnect while the tracks were republished.
+      if (recoverFailedTrackRepublish && (engine.isClosed || connectionState != ConnectionState.connected)) return;
 
       for (var participant in _remoteParticipants.toList()) {
         for (var pub in participant.trackPublications.values.toList()) {

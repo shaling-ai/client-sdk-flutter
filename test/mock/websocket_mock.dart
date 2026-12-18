@@ -12,12 +12,20 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified by Shaling AI in 2026: record the messages the SDK sends
+// (see SHALING_PATCHES.md). Not part of upstream livekit/client-sdk-flutter.
+
 import 'package:livekit_client/src/options.dart';
 import 'package:livekit_client/src/support/websocket.dart';
 
 class MockWebSocket extends LiveKitWebSocket {
+  // Shaling AI fork patch: upstream's mock records what the SDK sends.
+  MockWebSocket(this._connector);
+
+  final MockWebSocketConnector _connector;
+
   @override
-  void send(List<int> data) {}
+  void send(List<int> data) => _connector.sentData.add(data);
 }
 
 class MockWebSocketConnector {
@@ -26,6 +34,10 @@ class MockWebSocketConnector {
   Map<String, String>? headers;
   NetworkOptions? networkOptions;
   Object? connectError;
+
+  // Shaling AI fork patch: upstream's mock records what the SDK sends.
+  /// Every message the SDK sent, over any socket this connector opened.
+  final List<List<int>> sentData = [];
 
   WebSocketOnData get onData => handlers!.onData!;
 
@@ -49,6 +61,7 @@ class MockWebSocketConnector {
     }
 
     handlers = options;
-    return MockWebSocket();
+    // Shaling AI fork patch: the socket reports what it sends to this connector.
+    return MockWebSocket(this);
   }
 }
