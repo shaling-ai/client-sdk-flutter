@@ -628,6 +628,8 @@ class LocalParticipant extends Participant<LocalTrackPublication> {
           await publishVideoTrack(track.track as LocalVideoTrack);
         }
       } catch (error, stackTrace) {
+        // Shaling AI fork patch: keep the original failure path by default.
+        if (!room.recoverFailedTrackRepublish) rethrow;
         logger.warning('Failed to re-publish ${track.source} track ${track.sid}: $error', error, stackTrace);
         // The room closed while the track was republished: the disconnect ends the session, so neither this track
         // nor the ones after it are reported or republished. Only a closed engine means that: the connection state
