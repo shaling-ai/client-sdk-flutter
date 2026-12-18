@@ -12,6 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified by Shaling AI in 2026: tests of the public resend and reset of the track settings
+// (see SHALING_PATCHES.md). Not part of upstream livekit/client-sdk-flutter.
+
 @Timeout(Duration(seconds: 10))
 library;
 
@@ -101,6 +104,185 @@ void main() {
         connector.socket.sent.where((r) => r.hasTrackSetting() && r.trackSetting.trackSids.contains(sid)).toList();
     return matches.isEmpty ? null : matches.last.trackSetting;
   }
+
+  // Shaling AI fork patch: tests of the fork's resendTrackSettings() and resetEnabledPreference().
+  group('resend and reset', () {
+    RemoteTrackPublication<RemoteVideoTrack> publication(String sid) {
+      final pub = RemoteTrackPublication<RemoteVideoTrack>(
+        participant: room.remoteParticipants.values.first,
+        info: lk_models.TrackInfo(sid: sid, name: 'video', type: lk_models.TrackType.VIDEO),
+      );
+      addTearDown(() async => await pub.dispose());
+      return pub;
+    }
+
+    Future<void> subscribe(RemoteTrackPublication<RemoteVideoTrack> pub) async {
+      final stream = _FakeMediaStream('stream-${pub.sid}');
+      final track = _FakeMediaStreamTrack(id: pub.sid, kind: 'video');
+      await stream.addTrack(track);
+      await pub.updateTrack(RemoteVideoTrack(TrackSource.camera, stream, track));
+      expect(pub.subscribed, isTrue);
+    }
+
+    List<lk_rtc.UpdateTrackSettings> settingsFor(String sid) => connector.socket.sent
+        .where((r) => r.hasTrackSetting() && r.trackSetting.trackSids.contains(sid))
+        .map((r) => r.trackSetting)
+        .toList();
+
+    test('resendTrackSettings() repeats the current settings of a subscribed publication', () async {
+      const sid = 'TR_resend';
+      final pub = publication(sid);
+      await subscribe(pub);
+      await pub.disable();
+      final before = settingsFor(sid).length;
+
+      await pub.disable();
+      expect(settingsFor(sid).length, before, reason: 'disable() alone does not repeat itself');
+      await pub.resendTrackSettings();
+
+      expect(settingsFor(sid).length, before + 1);
+      expect(settingsFor(sid).last.disabled, isTrue);
+      expect(pub.enabled, isFalse, reason: 'a resend changes no preference');
+    });
+
+    test('resendTrackSettings() sends nothing for a publication that is not subscribed', () async {
+      const sid = 'TR_resend_unsubscribed';
+      final pub = publication(sid);
+      expect(pub.subscribed, isFalse);
+
+      await pub.resendTrackSettings();
+
+      expect(settingsFor(sid), isEmpty);
+    });
+
+    test('resetEnabledPreference() clears an explicit disable and sends the result', () async {
+      const sid = 'TR_reset';
+      final pub = publication(sid);
+      await subscribe(pub);
+      await pub.disable();
+      expect(pub.enabled, isFalse);
+      final before = settingsFor(sid).length;
+
+      await pub.resetEnabledPreference();
+
+      expect(pub.enabled, isTrue);
+      expect(settingsFor(sid).length, before + 1);
+      expect(settingsFor(sid).last.disabled, isFalse);
+      // The request is gone, not replaced by an explicit enable: disable() sends again.
+      await pub.disable();
+      expect(settingsFor(sid).length, before + 2);
+      expect(settingsFor(sid).last.disabled, isTrue);
+    });
+
+    test('resetEnabledPreference() clears the request of an unsubscribed publication without sending', () async {
+      const sid = 'TR_reset_unsubscribed';
+      final pub = publication(sid);
+      await pub.disable();
+      final before = settingsFor(sid).length;
+      expect(pub.enabled, isFalse);
+
+      await pub.resetEnabledPreference();
+
+      expect(settingsFor(sid).length, before, reason: 'nothing is sent while not subscribed');
+      expect(pub.enabled, isTrue, reason: 'the explicit disable is cleared all the same');
+    });
+
+    test('a reset made while unsubscribed is sent when the publication is subscribed again', () async {
+      const sid = 'TR_reset_resubscribe';
+      final pub = publication(sid);
+      await subscribe(pub);
+      await pub.disable();
+      await pub.updateTrack(null);
+      expect(pub.subscribed, isFalse);
+      await pub.resetEnabledPreference();
+      final before = settingsFor(sid).length;
+      expect(settingsFor(sid).last.disabled, isTrue, reason: 'the server still holds the disable');
+
+      await subscribe(pub);
+
+      expect(settingsFor(sid).length, before + 1);
+      expect(settingsFor(sid).last.disabled, isFalse);
+      // Sent once: a later resubscription does not repeat it.
+      await pub.updateTrack(null);
+      await subscribe(pub);
+      expect(settingsFor(sid).length, before + 1);
+    });
+
+    test('a reset of an audio publication made while unsubscribed is sent on resubscription', () async {
+      const sid = 'TR_reset_audio';
+      final pub = RemoteTrackPublication<RemoteAudioTrack>(
+        participant: room.remoteParticipants.values.first,
+        info: lk_models.TrackInfo(sid: sid, name: 'audio', type: lk_models.TrackType.AUDIO),
+      );
+      addTearDown(() async => await pub.dispose());
+      await pub.disable();
+      await pub.resetEnabledPreference();
+      final before = settingsFor(sid).length;
+
+      final stream = _FakeMediaStream('stream-$sid');
+      final track = _FakeMediaStreamTrack(id: sid, kind: 'audio');
+      await stream.addTrack(track);
+      await pub.updateTrack(RemoteAudioTrack(TrackSource.microphone, stream, track));
+
+      expect(settingsFor(sid).length, before + 1);
+      expect(settingsFor(sid).last.disabled, isFalse);
+    });
+
+    test('a reset made while the subscription is not allowed is sent once it is allowed and attached', () async {
+      const sid = 'TR_reset_permission';
+      final pub = publication(sid);
+      await subscribe(pub);
+      await pub.disable();
+      await pub.updateSubscriptionAllowed(false);
+      expect(pub.subscribed, isFalse);
+      await pub.resetEnabledPreference();
+      final before = settingsFor(sid).length;
+
+      // The track arrives first, the permission after it.
+      final stream = _FakeMediaStream('stream-$sid-2');
+      final track = _FakeMediaStreamTrack(id: '$sid-2', kind: 'video');
+      await stream.addTrack(track);
+      await pub.updateTrack(RemoteVideoTrack(TrackSource.camera, stream, track));
+      expect(settingsFor(sid).length, before, reason: 'not subscribed while not allowed');
+      await pub.updateSubscriptionAllowed(true);
+
+      expect(settingsFor(sid).length, before + 1);
+      expect(settingsFor(sid).last.disabled, isFalse);
+    });
+
+    test('an explicit disable after an unsent reset replaces it', () async {
+      const sid = 'TR_reset_then_disable';
+      final pub = publication(sid);
+      await pub.disable();
+      await pub.resetEnabledPreference();
+      await pub.disable();
+      final before = settingsFor(sid).length;
+
+      await subscribe(pub);
+
+      expect(settingsFor(sid).length, before, reason: 'nothing left to flush');
+      expect(settingsFor(sid).last.disabled, isTrue);
+      expect(pub.enabled, isFalse);
+    });
+
+    test('after resetEnabledPreference() adaptive-stream visibility decides again', () async {
+      await room.dispose();
+      await connectTestRoom(roomOptions: const RoomOptions(adaptiveStream: true));
+      const sid = 'TR_reset_adaptive';
+      final pub = publication(sid);
+      await subscribe(pub);
+      // No view shows the track, so visibility disables it.
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      expect(pub.enabled, isFalse);
+      await pub.enable();
+      expect(pub.enabled, isTrue, reason: 'an explicit enable overrides visibility');
+
+      await pub.resetEnabledPreference();
+
+      expect(pub.enabled, isFalse, reason: 'visibility decides again');
+      expect(settingsFor(sid).last.disabled, isTrue);
+    });
+  });
 
   group('enable/disable wiring', () {
     test('disable() then enable() emit the disabled flag through the real publication path', () async {
