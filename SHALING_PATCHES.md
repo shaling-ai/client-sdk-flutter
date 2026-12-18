@@ -263,8 +263,9 @@ RED switch have no test.
   state it clears (`LocalVideoTrack.simulcastCodecs`) but not the method, so a known defect stays: after a full
   reconnect a backup-codec sender still belongs to the replaced peer connection, and later codec subscription
   updates address it. It existed before this change and is not made worse by it; backport #1159 separately.
-- Files: `lib/src/participant/local.dart`, `lib/src/core/room.dart`.
-- Switch: none. A republish in which every publish succeeds and the room stays connected is unchanged. Two
+- Files: `lib/src/participant/local.dart`, `lib/src/core/room.dart`, `lib/src/options.dart`.
+- Switch: `RoomOptions.recoverFailedTrackRepublish` (default false). Off preserves the original exception
+  and completion behavior. On, a successful republish on a stable connection is unchanged. Two
   sequences behave differently, and neither completed correctly before: a publish that throws (the reconnect
   never finished), and a room that closed or lost its signal connection during the republish (it was reported as
   reconnected while disconnected).

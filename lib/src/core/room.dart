@@ -576,7 +576,8 @@ class Room extends DisposableChangeNotifier with EventsEmittable<RoomEvent> {
       await localParticipant?.rePublishAllTracks();
       // Shaling AI fork patch: upstream #1302. The room may have closed or
       // started another reconnect while the tracks were republished.
-      if (engine.isClosed || connectionState != ConnectionState.connected) return;
+      if (roomOptions.recoverFailedTrackRepublish &&
+          (engine.isClosed || connectionState != ConnectionState.connected)) return;
 
       for (var participant in _remoteParticipants.toList()) {
         for (var pub in participant.trackPublications.values.toList()) {

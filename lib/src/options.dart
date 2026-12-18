@@ -12,6 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified by Shaling AI in 2026: per-room failed republish recovery
+// (see SHALING_PATCHES.md). Not part of upstream livekit/client-sdk-flutter.
+
 import 'package:flutter/services.dart' show AssetBundle, rootBundle;
 
 import 'constants.dart';
@@ -270,6 +273,11 @@ class RoomOptions {
   /// Re-apply subscribed video layers after a publisher answer on this room.
   final bool refreshVideoLayersAfterPublisherAnswer;
 
+  // Shaling AI fork patch: per-room republish recovery.
+  /// Continue publishing other tracks after a failed full-reconnect publish
+  /// and suppress the completion event if the connection has since dropped.
+  final bool recoverFailedTrackRepublish;
+
   /// Set this to false in case you would like to stop the track yourself.
   /// If you set this to false, make sure you call [Track.stop].
   /// Defaults to true.
@@ -305,6 +313,8 @@ class RoomOptions {
     this.dynacast = false,
     this.useCorrectAudioRedSignaling = false,
     this.refreshVideoLayersAfterPublisherAnswer = false,
+    // Shaling AI fork patch: per-room republish recovery.
+    this.recoverFailedTrackRepublish = false,
     this.stopLocalTrackOnUnpublish = true,
     this.e2eeOptions,
     this.encryption,
@@ -324,6 +334,8 @@ class RoomOptions {
     bool? dynacast,
     bool? useCorrectAudioRedSignaling,
     bool? refreshVideoLayersAfterPublisherAnswer,
+    // Shaling AI fork patch: per-room republish recovery.
+    bool? recoverFailedTrackRepublish,
     bool? stopLocalTrackOnUnpublish,
     E2EEOptions? e2eeOptions,
     E2EEOptions? encryption,
@@ -340,6 +352,8 @@ class RoomOptions {
       adaptiveStream: adaptiveStream ?? this.adaptiveStream,
       dynacast: dynacast ?? this.dynacast,
       useCorrectAudioRedSignaling: useCorrectAudioRedSignaling ?? this.useCorrectAudioRedSignaling,
+      // Shaling AI fork patch: per-room republish recovery.
+      recoverFailedTrackRepublish: recoverFailedTrackRepublish ?? this.recoverFailedTrackRepublish,
       refreshVideoLayersAfterPublisherAnswer:
           refreshVideoLayersAfterPublisherAnswer ?? this.refreshVideoLayersAfterPublisherAnswer,
       // ignore: deprecated_member_use_from_same_package
